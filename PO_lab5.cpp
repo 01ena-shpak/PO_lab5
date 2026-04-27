@@ -2,6 +2,7 @@
 #include <string>
 #include <fstream>
 #include <sstream>
+#include <thread>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
@@ -37,14 +38,94 @@ std::string getRequestPath(const std::string& request)
     return path;
 }
 
+void handleClient(SOCKET clientSocket, sockaddr_in clientAddress)
+{
+    char clientIp[INET_ADDRSTRLEN];
+    inet_ntop(AF_INET, &clientAddress.sin_addr, clientIp, INET_ADDRSTRLEN);
+
+    std::cout << "\nClient connected: "
+        << clientIp << ":"
+        << ntohs(clientAddress.sin_port)
+        << " in thread "
+        << std::this_thread::get_id()
+        << std::endl;
+
+    char buffer[4096];
+
+    int bytesReceived = recv(clientSocket, buffer, sizeof(buffer) - 1, 0);
+
+    if (bytesReceived > 0)
+    {
+        buffer[bytesReceived] = '\0';
+
+        std::string request(buffer);
+
+        std::cout << "----- HTTP REQUEST -----\n"
+            << request
+            << "------------------------\n";
+
+        std::string path = getRequestPath(request);
+
+        std::string filePath;
+        std::string statusLine;
+
+        if (path == "/" || path == "/index.html")
+        {
+            filePath = "www/index.html";
+            statusLine = "HTTP/1.1 200 OK\r\n";
+        }
+        else if (path == "/page2.html")
+        {
+            filePath = "www/page2.html";
+            statusLine = "HTTP/1.1 200 OK\r\n";
+        }
+        else
+        {
+            filePath = "";
+            statusLine = "HTTP/1.1 404 Not Found\r\n";
+        }
+
+        std::string html;
+
+        if (!filePath.empty())
+        {
+            html = readFile(filePath);
+        }
+
+        if (html.empty())
+        {
+            html =
+                "<html>"
+                "<head><title>404</title></head>"
+                "<body><h1>404 Not Found</h1></body>"
+                "</html>";
+        }
+
+        std::string response =
+            statusLine +
+            "Content-Type: text/html\r\n"
+            "Content-Length: " + std::to_string(html.size()) + "\r\n"
+            "\r\n" +
+            html;
+
+        std::cout << "Requested path: " << path << std::endl;
+        std::cout << "Response: "
+            << (statusLine.find("404") != std::string::npos ? "404" : "200")
+            << std::endl;
+
+        send(clientSocket, response.c_str(), response.size(), 0);
+    }
+
+    closesocket(clientSocket);
+}
+
 int main()
 {
     WSADATA wsaData;
 
-    int startupResult = WSAStartup(MAKEWORD(2, 2), &wsaData);
-    if (startupResult != 0)
+    if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0)
     {
-        std::cerr << "WSAStartup failed. Error: " << startupResult << std::endl;
+        std::cerr << "WSAStartup failed\n";
         return 1;
     }
 
@@ -52,7 +133,7 @@ int main()
 
     if (serverSocket == INVALID_SOCKET)
     {
-        std::cerr << "Socket creation failed. Error: " << WSAGetLastError() << std::endl;
+        std::cerr << "Socket creation failed\n";
         WSACleanup();
         return 1;
     }
@@ -62,21 +143,17 @@ int main()
     serverAddress.sin_addr.s_addr = INADDR_ANY;
     serverAddress.sin_port = htons(PORT);
 
-    int bindResult = bind(serverSocket, (sockaddr*)&serverAddress, sizeof(serverAddress));
-
-    if (bindResult == SOCKET_ERROR)
+    if (bind(serverSocket, (sockaddr*)&serverAddress, sizeof(serverAddress)) == SOCKET_ERROR)
     {
-        std::cerr << "Bind failed. Error: " << WSAGetLastError() << std::endl;
+        std::cerr << "Bind failed\n";
         closesocket(serverSocket);
         WSACleanup();
         return 1;
     }
 
-    int listenResult = listen(serverSocket, SOMAXCONN);
-
-    if (listenResult == SOCKET_ERROR)
+    if (listen(serverSocket, SOMAXCONN) == SOCKET_ERROR)
     {
-        std::cerr << "Listen failed. Error: " << WSAGetLastError() << std::endl;
+        std::cerr << "Listen failed\n";
         closesocket(serverSocket);
         WSACleanup();
         return 1;
@@ -94,74 +171,12 @@ int main()
 
         if (clientSocket == INVALID_SOCKET)
         {
-            std::cerr << "Accept failed. Error: " << WSAGetLastError() << std::endl;
+            std::cerr << "Accept failed\n";
             continue;
         }
 
-        char clientIp[INET_ADDRSTRLEN];
-        inet_ntop(AF_INET, &clientAddress.sin_addr, clientIp, INET_ADDRSTRLEN);
-
-        std::cout << "\nClient connected: "
-            << clientIp << ":"
-            << ntohs(clientAddress.sin_port)
-            << std::endl;
-
-        char buffer[4096];
-
-        int bytesReceived = recv(clientSocket, buffer, sizeof(buffer) - 1, 0);
-
-        if (bytesReceived > 0)
-        {
-            buffer[bytesReceived] = '\0';
-
-            std::string request(buffer);
-
-            std::cout << "----- HTTP REQUEST -----" << std::endl;
-            std::cout << request << std::endl;
-            std::cout << "------------------------" << std::endl;
-
-            std::string path = getRequestPath(request);
-
-            std::string filePath;
-
-            if (path == "/" || path == "/index.html")
-            {
-                filePath = "www/index.html";
-            }
-            else if (path == "/page2.html")
-            {
-                filePath = "www/page2.html";
-            }
-            else
-            {
-                filePath = "www/index.html";
-            }
-
-            std::string html = readFile(filePath);
-
-            if (html.empty())
-            {
-                html = "<h1>File not found</h1>";
-            }
-
-            std::string response =
-                "HTTP/1.1 200 OK\r\n"
-                "Content-Type: text/html\r\n"
-                "Content-Length: " + std::to_string(html.size()) + "\r\n"
-                "\r\n" +
-                html;
-
-            std::cout << "Requested path: " << path << std::endl;
-            std::cout << "Returned file: " << filePath << std::endl;
-
-            send(clientSocket, response.c_str(), response.size(), 0);
-        }
-        else
-        {
-            std::cout << "No data received." << std::endl;
-        }
-
-        closesocket(clientSocket);
+        std::thread clientThread(handleClient, clientSocket, clientAddress);
+        clientThread.detach();
     }
 
     closesocket(serverSocket);
