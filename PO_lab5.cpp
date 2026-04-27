@@ -24,6 +24,19 @@ std::string readFile(const std::string& filePath)
     return buffer.str();
 }
 
+std::string getRequestPath(const std::string& request)
+{
+    std::istringstream requestStream(request);
+
+    std::string method;
+    std::string path;
+    std::string protocol;
+
+    requestStream >> method >> path >> protocol;
+
+    return path;
+}
+
 int main()
 {
     WSADATA wsaData;
@@ -69,7 +82,7 @@ int main()
         return 1;
     }
 
-    std::cout << "TCP server started on port " << PORT << std::endl;
+    std::cout << "HTTP server started on port " << PORT << std::endl;
     std::cout << "Waiting for clients..." << std::endl;
 
     while (true)
@@ -101,11 +114,30 @@ int main()
         {
             buffer[bytesReceived] = '\0';
 
+            std::string request(buffer);
+
             std::cout << "----- HTTP REQUEST -----" << std::endl;
-            std::cout << buffer << std::endl;
+            std::cout << request << std::endl;
             std::cout << "------------------------" << std::endl;
 
-            std::string html = readFile("www/index.html");
+            std::string path = getRequestPath(request);
+
+            std::string filePath;
+
+            if (path == "/" || path == "/index.html")
+            {
+                filePath = "www/index.html";
+            }
+            else if (path == "/page2.html")
+            {
+                filePath = "www/page2.html";
+            }
+            else
+            {
+                filePath = "www/index.html";
+            }
+
+            std::string html = readFile(filePath);
 
             if (html.empty())
             {
@@ -118,6 +150,9 @@ int main()
                 "Content-Length: " + std::to_string(html.size()) + "\r\n"
                 "\r\n" +
                 html;
+
+            std::cout << "Requested path: " << path << std::endl;
+            std::cout << "Returned file: " << filePath << std::endl;
 
             send(clientSocket, response.c_str(), response.size(), 0);
         }
